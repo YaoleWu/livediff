@@ -242,6 +242,39 @@ def _experiment(root, remote):
     return patches, batches, responses, changes
 
 
+def _verify_reports(report, control, rollout):
+    """A mixed row alone cannot prove which binding is old or why evidence is missing."""
+    before, after = ("before", None), ("after", None)
+    ambiguous = ("ambiguous", "same_candidate_code")
+    unloaded = ("unobserved", "module_not_loaded")
+    absent = ("unobserved", "no_snapshot")
+    # Overall verdict, billing rule, cache policy, global-only control.
+    expected = [
+        ("before", before, before, ambiguous),
+        ("mixed", before, after, ambiguous),
+        ("after", after, after, ambiguous),
+        ("unobserved", unloaded, unloaded, unloaded),
+        ("unobserved", absent, absent, absent),
+    ]
+
+    def outcome(record):
+        return record["status"], record["reason"]
+
+    for result in (report, control, rollout):
+        if [row["worker"] for row in result["workers"]] != _ROSTER:
+            return False
+    for i, (status, budget, policy, global_only) in enumerate(expected):
+        row = rollout["workers"][i]
+        if row["status"] != status or len(row["bindings"]) != 2:
+            return False
+        actual = {(cell["module"], cell["qualname"]): outcome(cell) for cell in row["bindings"]}
+        if actual != {("demo_budget", "billable"): budget, (_MODULE, "can_reuse"): policy}:
+            return False
+        if outcome(report["workers"][i]) != policy or outcome(control["workers"][i]) != global_only:
+            return False
+    return rollout["plan"]["review"] == [{"path": "demo_policy.py", "reason": "module_scope_changed"}]
+
+
 def demo(remote=False, export=None):
     """Run and verify the lab. A blocked debugger stays visibly unverified."""
     if export is not None and Path(export).exists():
@@ -251,16 +284,7 @@ def demo(remote=False, export=None):
     rollout_samples = batches[0] + batches[2]
     rollout = compare_rollout(changes, _ROSTER, rollout_samples)
     report, control = [compare(p, _ROSTER, s) for p, s in zip(patches, batches)]
-    rows = report["workers"]
-    verified = (
-        [r["status"] for r in rows] == ["before", "after", "after", "unobserved", "unobserved"]
-        and rows[3]["reason"] == "module_not_loaded" and rows[4]["reason"] == "no_snapshot"
-        and [r["status"] for r in control["workers"]]
-        == ["ambiguous"] * 3 + ["unobserved"] * 2
-        and [r["status"] for r in rollout["workers"]]
-        == ["before", "mixed", "after", "unobserved", "unobserved"]
-        and any(item["reason"] == "module_scope_changed" for item in changes["review"])
-    )
+    verified = _verify_reports(report, control, rollout)
     if not verified and not remote:
         raise ValueError("voluntary lab verdict did not match the observed behavior")
     result = {

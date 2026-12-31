@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from livediff.lab import _verify_reports
+
 
 def cli(*args, code=0, env=None):
     completed = subprocess.run(
@@ -50,6 +52,16 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(lab["report"]["summary"]["expected"], 5)
             self.assertTrue(lab["report"]["summary"]["mixed"])
             self.assertEqual(lab["global_control"]["summary"]["counts"]["ambiguous"], 3)
+
+            # Preserve the same worker summaries while breaking one observation.
+            for cell in (rollout["workers"][3]["bindings"][0], lab["global_control"]["workers"][3]):
+                with self.subTest(target=cell.get("qualname", "via_global")):
+                    cell["reason"] = "binding_not_found"
+                    self.assertFalse(_verify_reports(lab["report"], lab["global_control"], rollout))
+                    cell["reason"] = "module_not_loaded"
+            budget, policy = rollout["workers"][1]["bindings"]
+            budget["status"], policy["status"] = policy["status"], budget["status"]
+            self.assertFalse(_verify_reports(lab["report"], lab["global_control"], rollout))
 
     def test_disabled_debugger_has_no_fallback(self):
         # The explicit opt-out prevents any debug request, on every Python version.

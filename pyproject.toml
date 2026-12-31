@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "livediff"
+version = "0.1.0"
+description = "Check which Python workers still bind an old function using local Git and runtime snapshots"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{name = "wuyaole"}]
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["python", "deployment", "debugging", "observability", "mcp"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Topic :: Software Development :: Debuggers",
+]
+
+[project.scripts]
+livediff = "livediff.cli:main"
+
+[tool.setuptools]
+packages = ["livediff"]

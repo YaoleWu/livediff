@@ -1,0 +1,4 @@
+interface:
+  display_name: "LiveDiff"
+  short_description: "Find Python workers still running an old function"
+  default_prompt: "Use $livediff to check this patch against the full roster and supplied worker snapshots."

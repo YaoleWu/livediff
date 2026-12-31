@@ -1,0 +1,50 @@
+"""Exercise the public CLI, the actual demo processes and offline replay."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+def cli(*args, code=0, env=None):
+    completed = subprocess.run(
+        [sys.executable, "-B", "-m", "livediff", *args],
+        env=env, capture_output=True, text=True, timeout=30,
+    )
+    if completed.returncode != code:
+        raise AssertionError((completed.returncode, completed.stderr, completed.stdout))
+    return json.loads(completed.stdout)
+
+
+class EndToEndTests(unittest.TestCase):
+    def test_real_workers_and_replay(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp, "demo")
+            lab = cli("demo", "--export", out, "--json")
+            self.assertTrue(lab["verified"])
+            self.assertEqual(lab["mode"], "voluntary")
+            answers = list(lab["responses"].values())
+            self.assertEqual(len({s["pid"] for s in answers}), 3)
+            self.assertEqual(len({s["file_sha256"] for s in answers}), 1)
+            for target in ("can_reuse", "via_global"):
+                self.assertEqual([s[target] for s in answers], [True, False, False])
+            for prefix, key in (("", "report"), ("control-", "global_control")):
+                report = cli("check", "--expected", out / "expected.json",
+                             "--patch", out / f"{prefix}patch.json",
+                             "--snapshots", out / f"{prefix}snapshots.json",
+                             "--require-after", "--json", code=1)
+                self.assertEqual(report, lab[key])
+            self.assertEqual(lab["report"]["summary"]["expected"], 5)
+            self.assertTrue(lab["report"]["summary"]["mixed"])
+            self.assertEqual(lab["global_control"]["summary"]["counts"]["ambiguous"], 3)
+
+    def test_disabled_debugger_has_no_fallback(self):
+        # The explicit opt-out prevents any debug request, on every Python version.
+        lab = cli("demo", "--remote", "--json", code=1,
+                  env={**os.environ, "PYTHON_DISABLE_REMOTE_DEBUG": "1"})
+        self.assertFalse(lab["verified"])
+        self.assertEqual(lab["report"]["summary"]["observed"], 0)
+        self.assertEqual(lab["report"]["workers"][0]["reason"], "debugger_unavailable")

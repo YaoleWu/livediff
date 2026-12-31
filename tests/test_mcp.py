@@ -45,7 +45,7 @@ class StdioTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4])
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
         tools = replies[1]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["prepare_patch", "check_workers"])
+        self.assertEqual([t["name"] for t in tools], ["discover_changes", "prepare_patch", "check_workers"])
         self.assertTrue(replies[2]["result"]["isError"])
         self.assertFalse(replies[3]["result"]["isError"])
         prepare.assert_called_once_with("fixed-repo", **TARGET)

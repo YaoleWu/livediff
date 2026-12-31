@@ -24,6 +24,12 @@ def _parser():
     lab.add_argument("--remote", action="store_true",
                      help="use CPython remote debugging on lab children only, no fallback")
 
+    find = commands.add_parser("discover", help="list changed function bodies in one Python file")
+    find.add_argument("before", help="local Git revision before the change")
+    find.add_argument("after", help="local Git revision after the change")
+    find.add_argument("--repo", default=".", help="repository root (default: current directory)")
+    find.add_argument("--path", required=True, help="repository-relative Python source path")
+
     build = commands.add_parser("prepare", help="compile two local Git blobs and emit a JSON patch")
     build.add_argument("before", help="local Git revision before the change")
     build.add_argument("after", help="local Git revision after the change")
@@ -103,7 +109,11 @@ def main(argv=None):
             else:
                 _show_demo(result)
             return 0 if result["verified"] else 1
-        if args.command == "prepare":
+        if args.command == "discover":
+            from .discovery import discover
+
+            print(json.dumps(discover(args.repo, args.before, args.after, args.path), indent=2))
+        elif args.command == "prepare":
             module, _, qualname = args.target.partition(":")
             document = prepare(args.repo, args.before, args.after, args.path, module, qualname)
             print(json.dumps(document, indent=2))

@@ -68,6 +68,7 @@ The client must use the intended working directory. Choose the repository at lau
 
 | MCP tool | Required arguments | Structured result |
 | --- | --- | --- |
+| `discover_changes` | `before`, `after`, `path` as strings | Changed function bodies, added and removed names, skipped definitions |
 | `prepare_patch` | `before`, `after`, `path`, `module`, `qualname` as strings | Patch object |
 | `check_workers` | `patch` object, `expected` ID array, `snapshots` record array | Report object |
 

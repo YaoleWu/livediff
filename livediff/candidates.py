@@ -70,7 +70,7 @@ def _bindings(node: ast.AST, name: str):
         yield from _bindings(child, name)
 
 
-def _definition(source: bytes, qualname: str) -> CodeType:
+def _compile_blob(source: bytes) -> tuple[ast.Module, CodeType]:
     # Use bytes to honor the blob's encoding cookie. Suppress diagnostics that
     # might otherwise print a line of the candidate source into a client log.
     try:
@@ -81,6 +81,14 @@ def _definition(source: bytes, qualname: str) -> CodeType:
     except (SyntaxError, UnicodeError, ValueError, OverflowError, RecursionError):
         raise ValueError("candidate is not compilable on this interpreter") from None
 
+    return scope, code
+
+
+def _definition(source: bytes, qualname: str) -> CodeType:
+    return _select(*_compile_blob(source), qualname)
+
+
+def _select(scope: ast.Module, code: CodeType, qualname: str) -> CodeType:
     parts = qualname.split(".")
     for index, name in enumerate(parts):
         leaf = index == len(parts) - 1
@@ -109,9 +117,7 @@ def _definition(source: bytes, qualname: str) -> CodeType:
     return code
 
 
-def prepare(repo: str, before: str, after: str, path: str, module: str, qualname: str) -> dict:
-    """Pin both revisions, then compile their raw blobs without imports or checkout."""
-    validate_target(module, qualname)
+def _validate_source(repo, path):
     if not isinstance(path, str) or not path.isprintable() or "\\" in path or any(
         part in ("", ".", "..") for part in path.split("/")
     ):
@@ -120,6 +126,12 @@ def prepare(repo: str, before: str, after: str, path: str, module: str, qualname
         raise ValueError("expected a repository path")
     if _git(repo, "rev-parse", "--show-prefix") != b"\n":
         raise ValueError("repo must be the repository root")
+
+
+def prepare(repo: str, before: str, after: str, path: str, module: str, qualname: str) -> dict:
+    """Pin both revisions, then compile their raw blobs without imports or checkout."""
+    validate_target(module, qualname)
+    _validate_source(repo, path)
 
     patch = {
         "schema": "livediff.patch.v1",

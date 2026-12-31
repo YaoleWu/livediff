@@ -28,3 +28,7 @@ jobs:
           python -m pip install .
           cd "$RUNNER_TEMP"
           livediff demo
+      - name: Check CPython's debugger on the lab's own workers
+        if: matrix.python == '3.14' || matrix.python == '3.15'
+        run: |
+          python -m livediff demo --remote

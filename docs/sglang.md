@@ -6,6 +6,18 @@
 
 Use a trusted SGLang checkout that already contains both commits and their blobs. Run this from LiveDiff. It reads the committed file at both revisions, leaves the worktree unchanged and does not import SGLang or load a model.
 
+First, let LiveDiff find the changed function in this file.
+
+```sh
+python3 -m livediff discover \
+  cc7e43ad2229f264988125dcc6f6ec409c9013d6 \
+  19b83b4b9d47a485dbd1077fbe89c7da0141eabd \
+  --repo ../sglang \
+  --path python/sglang/srt/mem_cache/pure_swa_radix_cache.py
+```
+
+Expect `PureSWARadixCache.cache_finished_req` in `changed`, 10 equal bodies and no skipped definitions. Prepare the two fingerprints for that method.
+
 ```sh
 python3 -m livediff prepare \
   cc7e43ad2229f264988125dcc6f6ec409c9013d6 \

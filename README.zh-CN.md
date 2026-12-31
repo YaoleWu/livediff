@@ -4,9 +4,11 @@
 
 [English](README.md) · [SGLang 真实补丁](docs/sglang.md) · [证据边界](docs/evidence.md) · [验证记录](docs/validation.md)
 
-在项目根目录下，用 CPython 3.11 及以上版本和 Git 2.28 及以上版本运行。无需安装依赖、联网、注册或付费。
+需要 CPython 3.11+ 和 Git 2.28+。克隆后即可离线运行，无需安装依赖或登录账号。
 
 ```sh
+git clone https://github.com/YaoleWu/livediff.git
+cd livediff
 python3 -m livediff demo
 ```
 
@@ -36,6 +38,14 @@ python3 -m livediff check --patch run/patch.json \
 导出目录必须是新目录。复查全局变量对照时，将两个文件名换为 `control-patch.json` 和 `control-snapshots.json`。加上 `--require-after` 后，只要未能确认所有预期 worker 都只匹配新版，或出现名单之外的实例，命令就会返回 1。输入无效返回 2。
 
 ## 核对自己的补丁
+
+只知道文件名时，可以先找出两个版本之间函数体发生变化的方法。它会读取 Git 中的源码，不导入业务模块。
+
+```sh
+python3 -m livediff discover HEAD^ HEAD --repo ../service --path src/service/cache.py
+```
+
+输出会单列跳过、新增和删除的定义。全局值和默认参数变化可能不会改变函数体的指纹。[用真实的 SGLang 补丁试一下](docs/sglang.md)。
 
 先确认实际合入提交和对应的父提交。每次核对一个函数，使用与 worker 相同的 CPython 完整版本和优化级别。以下路径与函数名需换成目标项目的实际值。
 
@@ -69,4 +79,4 @@ python3 -m livediff check --patch patch.json --expected expected.json \
 
 ## 给 Agent 使用
 
-在仓库根目录运行 `python3 -m livediff mcp --repo ../service`，通过标准输入输出提供 `prepare_patch` 和 `check_workers`。也可以使用[项目内的 Codex Skill](.agents/skills/livediff/SKILL.md) 配合 CLI。两种方式都需要可信的实例名单和快照。
+在仓库根目录运行 `python3 -m livediff mcp --repo ../service`，通过标准输入输出提供 `discover_changes`、`prepare_patch` 和 `check_workers`。也可以使用[项目内的 Codex Skill](.agents/skills/livediff/SKILL.md) 配合 CLI。两种方式都需要可信的实例名单和快照。

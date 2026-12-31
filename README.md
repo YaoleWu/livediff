@@ -1,12 +1,14 @@
 # LiveDiff
 
-**Find the Python workers that still bind the old function after a deploy.** Compare two local Git commits with runtime snapshots and see exactly which workers you couldn't verify.
+**Which Python workers still have the old code in memory?** LiveDiff compares function snapshots with two Git commits and names the workers you couldn't verify.
 
 [中文说明](README.zh-CN.md) · [Real patch example](docs/sglang.md) · [Evidence and limits](docs/evidence.md) · [Codex skill](.agents/skills/livediff/SKILL.md)
 
-From this checkout, with CPython 3.11+ and Git 2.28+, run the offline demo. No install, network, account or API key.
+Requires CPython 3.11+ and Git 2.28+. After cloning, the demo runs offline with no dependencies or API keys.
 
 ```sh
+git clone https://github.com/YaoleWu/livediff.git
+cd livediff
 python3 -m livediff demo
 ```
 
@@ -14,7 +16,7 @@ python3 -m livediff demo
 
 **Scope of v0.1** · The demo uses five disposable processes and voluntary snapshots. For existing workers, bring snapshots from an approved in-process diagnostic path. The optional no-hook [CPython debugger lab](#can-i-check-without-a-restart) only targets its own children. LiveDiff has no arbitrary PID or script input.
 
-## Why the disk lies
+## Why the same file gives different results
 
 A worker imports a policy with a 1,024-token threshold. The demo overwrites the same file with a 4,096-token threshold, starts four more workers, then sends 2,048 tokens to three of them. All three read identical bytes from disk. The oldest still returns `True`. The new ones return `False`.
 
@@ -35,6 +37,14 @@ python3 -m livediff check --patch run/patch.json \
 Use `run/control-patch.json` and `run/control-snapshots.json` to replay the global-only change. Add `--require-after` to exit 1 unless every expected binding uniquely matches the after version and there are no extra IDs. Invalid input exits 2.
 
 ## Check your own patch
+
+Find the changed functions in one Python file, without importing the module.
+
+```sh
+python3 -m livediff discover HEAD^ HEAD --repo ../service --path src/service/cache.py
+```
+
+Inspect the returned names and the skipped, added and removed definitions. A changed global or default argument can affect behavior even when the function body is unchanged. [Try it with a real SGLang fix](docs/sglang.md).
 
 1. **Choose the landed change.** For each affected function, use the actual before and after revisions. Specify the repository root, source path, import name and direct qualified name. Run with the worker's CPython version and optimization level.
 
@@ -91,7 +101,7 @@ Run the local Model Context Protocol server from this checkout, with a fixed rep
 python3 -m livediff mcp --repo ../service
 ```
 
-The stdio server exposes `prepare_patch` and `check_workers`. Both return JSON. It accepts snapshots inline and cannot attach to any worker. The [repo-local Codex skill](.agents/skills/livediff/SKILL.md) also works with just the CLI. [Client setup and inputs](docs/evidence.md#agents)
+The stdio server exposes `discover_changes`, `prepare_patch` and `check_workers`. All three return JSON. It accepts snapshots inline and cannot attach to any worker. The [repo-local Codex skill](.agents/skills/livediff/SKILL.md) also works with just the CLI. [Client setup and inputs](docs/evidence.md#agents)
 
 ## Develop
 

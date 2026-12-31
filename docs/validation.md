@@ -29,7 +29,7 @@ python3 -m unittest discover -s tests -v
 
 The focused suite passed on CPython 3.11.15, 3.12.13, 3.13.15, 3.14.7 and 3.15.3. Each interpreter ran real worker and Git fixtures. Tests also cover nested code, constant types, hash-seed independence, exception tables, missing modules, duplicate IDs, reused observers, incompatible runtimes, invalid inputs, disabled debugging and MCP errors. Offline replay matched the original reports and `--require-after` rejected the mixed and ambiguous runs.
 
-A separate stdio client initialized the local MCP server, listed both tools, prepared the [SGLang source fixture](sglang.md) and compared the demo snapshots. Both structured responses matched the corresponding CLI JSON.
+A separate stdio client initialized the local MCP server, listed the available tools, prepared the [SGLang source fixture](sglang.md) and compared the demo snapshots. Both structured responses matched the corresponding CLI JSON.
 
 We also installed the wheel in a clean virtual environment, invoked the console command outside the checkout and reproduced the exported report. The extracted source archive ran independently with its relative documentation, figure and skill links intact. A separate CPython 3.14.7 run with optimization level 2 reproduced the mixed result.
 

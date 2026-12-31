@@ -5,7 +5,7 @@ description: Check which CPython workers bind the before or after version of a s
 
 # LiveDiff
 
-Identify the user’s repository, two local commits, relative Python file, importable module name, and direct function or method qualified name. Inspect the actual diff. For a squash or merge, compare the landed commit against its relevant parent. List all affected functions and changes outside their code objects. Run once per target. Keep unresolved changes explicit.
+Identify the user’s repository, two local commits, relative Python file, importable module name, and direct function or method qualified name. Inspect the actual diff. Use `discover_changes(before, after, path)` or `python3 -m livediff discover BEFORE AFTER --repo REPO --path FILE` when the user gives a file without a function name. Inspect skipped, added and removed definitions separately. A file with no changed bodies can still change runtime behavior. For a squash or merge, compare the landed commit against its relevant parent. List all affected functions and changes outside their code objects. Run once per target. Keep unresolved changes explicit.
 
 Use the operator's independent roster of worker instance IDs and a single trusted collection window. Check process generations and timestamps. Never infer expected workers from responders, relabel samples, or fabricate missing evidence. If the roster or current snapshots are unavailable, report what is missing. A demo only proves the fixture.
 

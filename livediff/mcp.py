@@ -5,6 +5,7 @@ import sys
 
 from . import __version__
 from .candidates import prepare
+from .discovery import discover
 from .report import compare
 
 _CURRENT = "2026-07-28"
@@ -32,6 +33,12 @@ def _tool(name: str, description: str, properties: dict) -> dict:
 
 _TOOLS = [
     _tool(
+        "discover_changes",
+        "Find changed function bodies between two local commits in one .py file. "
+        "Review skipped, added and removed definitions separately. No live access.",
+        {key: _STRING for key in ("before", "after", "path")},
+    ),
+    _tool(
         "prepare_patch",
         "Compile one function at two local Git revisions without importing it. "
         "Use a repo-relative .py path, dotted module and qualname like Cache.release.",
@@ -56,7 +63,12 @@ def _call(repo: str, tool: dict, args: dict) -> dict:
     try:
         if args.keys() != set(required):
             raise ValueError("Expected exactly these arguments: " + ", ".join(required))
-        data = prepare(repo, **args) if tool["name"] == "prepare_patch" else compare(**args)
+        if tool["name"] == "discover_changes":
+            data = discover(repo, **args)
+        elif tool["name"] == "prepare_patch":
+            data = prepare(repo, **args)
+        else:
+            data = compare(**args)
     except ValueError as exc:
         return {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
     return {

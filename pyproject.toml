@@ -24,3 +24,7 @@ livediff = "livediff.cli:main"
 
 [tool.setuptools]
 packages = ["livediff"]
+
+[project.urls]
+Repository = "https://github.com/YaoleWu/livediff"
+Issues = "https://github.com/YaoleWu/livediff/issues"

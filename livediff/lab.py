@@ -12,10 +12,13 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from .candidates import prepare
+from .plan import plan
 from .report import compare
+from .rollout import compare_rollout
 
 _MODULE = "demo_policy"
-_TARGETS = ("can_reuse", "via_global")
+_TARGETS = ((_MODULE, "can_reuse"), (_MODULE, "via_global"), ("demo_budget", "billable"))
+_BUDGET = "def billable(tokens):\n    return max(0, tokens - {limit})\n"
 _ROSTER = ["worker-1", "worker-2", "worker-3", "worker-4", "worker-5"]
 _POLICY = """\
 LIMIT = {limit}
@@ -41,6 +44,8 @@ import time
 
 worker = sys.argv[1]
 if worker != "worker-4":
+    import demo_budget as budget
+if worker not in ("worker-2", "worker-4"):
     import demo_policy as policy
 
 def publish(name, payload):
@@ -55,12 +60,16 @@ while not Path("request").exists():
         sys.exit(1)
     time.sleep(0.01)
 
+if worker == "worker-2":
+    # This process imported the budget eagerly and the policy lazily.
+    import demo_policy as policy
 if worker in ("worker-1", "worker-2", "worker-3"):
     publish(worker + ".response", {
         "pid": os.getpid(),
         "file_sha256": hashlib.sha256(Path(policy.__file__).read_bytes()).hexdigest(),
         "can_reuse": policy.can_reuse(2048),
         "via_global": policy.via_global(2048),
+        "billable": budget.billable(2048),
     })
 """
 _WAIT = """
@@ -76,15 +85,14 @@ def _collect_livediff_lab():
     from pathlib import Path
     from livediff import snapshot
     worker = sys.argv[1]
-    records = [snapshot(worker, "demo_policy", target)
-               for target in ("can_reuse", "via_global")]
+    records = [snapshot(worker, module, target) for module, target in _LAB_BINDINGS]
     destination = Path(str(os.getpid()) + ".json")
     temp = destination.with_suffix(".part")
     temp.write_text(json.dumps(records), encoding="utf-8")
     temp.replace(destination)
 
 _collect_livediff_lab()
-"""
+""".replace("_LAB_BINDINGS", repr(_TARGETS))
 
 
 def _commit(root, limit):
@@ -101,7 +109,8 @@ def _commit(root, limit):
     if not (root / ".git").exists():
         git("init", "--quiet", "--template=", "-b", "main")
     (root / "demo_policy.py").write_text(_POLICY.format(limit=limit), encoding="utf-8")
-    git("add", "demo_policy.py")
+    (root / "demo_budget.py").write_text(_BUDGET.format(limit=limit), encoding="utf-8")
+    git("add", "demo_policy.py", "demo_budget.py")
     git("commit", "--quiet", "-m", f"Use {limit} tokens")
 
 
@@ -165,7 +174,7 @@ def _request_probe(root, child):
 
 
 def _collect(root, children, remote):
-    batches = [[], []]
+    batches = [[] for _ in _TARGETS]
     denied = False
     # Worker 5 is real, but deliberately outside collection. It stays on the roster.
     for worker, child in zip(_ROSTER[:-1], children):
@@ -174,9 +183,9 @@ def _collect(root, children, remote):
             failure = "skipped_after_denial" if denied else _request_probe(root, child)
             denied |= failure == "permission_denied"
             if failure:
-                for batch, target in zip(batches, _TARGETS):
+                for batch, (module, target) in zip(batches, _TARGETS):
                     batch.append({"schema": "livediff.snapshot.v1", "worker": worker,
-                                  "module": _MODULE, "qualname": target,
+                                  "module": module, "qualname": target,
                                   "digest": None, "reason": failure})
                 continue
         else:
@@ -197,13 +206,15 @@ def _experiment(root, remote):
     with ExitStack() as stack:
         children = []
         try:
-            children.append(_launch(root, stack, _ROSTER[0]))
-            # Replace the same file while the first worker is still alive.
-            _commit(root, 4096)
-            for worker in _ROSTER[1:]:
+            for worker in _ROSTER[:2]:
                 children.append(_launch(root, stack, worker))
-            patches = [prepare(str(root), "HEAD^", "HEAD", "demo_policy.py", _MODULE, target)
-                       for target in _TARGETS]
+            # Replace both files while two workers are still alive.
+            _commit(root, 4096)
+            for worker in _ROSTER[2:]:
+                children.append(_launch(root, stack, worker))
+            changes = plan(str(root), "HEAD^", "HEAD")
+            patches = [prepare(str(root), "HEAD^", "HEAD", "demo_policy.py", module, target)
+                       for module, target in _TARGETS[:2]]
 
             # Only make the fixed observer available after all five workers start.
             (root / "livediff").mkdir()
@@ -219,7 +230,8 @@ def _experiment(root, remote):
                 record = json.loads(path.read_text(encoding="utf-8"))
                 expected = worker == _ROSTER[0]
                 if (record["pid"] != child.pid or record["file_sha256"] != disk
-                        or any(record[t] is not expected for t in _TARGETS)):
+                        or record["can_reuse"] is not expected or record["via_global"] is not expected
+                        or record["billable"] != (1024 if worker in _ROSTER[:2] else 0)):
                     raise ValueError("fixture did not reproduce same-file behavior drift")
                 responses[worker] = record
             batches = _collect(root, children, remote)
@@ -227,7 +239,7 @@ def _experiment(root, remote):
                 raise ValueError("a lab process exited during collection")
         finally:
             (root / "stop").touch()
-    return patches, batches, responses
+    return patches, batches, responses, changes
 
 
 def demo(remote=False, export=None):
@@ -235,7 +247,9 @@ def demo(remote=False, export=None):
     if export is not None and Path(export).exists():
         raise ValueError("export must name a new directory")
     with tempfile.TemporaryDirectory(prefix="livediff-") as temp:
-        patches, batches, responses = _experiment(Path(temp), remote)
+        patches, batches, responses, changes = _experiment(Path(temp), remote)
+    rollout_samples = batches[0] + batches[2]
+    rollout = compare_rollout(changes, _ROSTER, rollout_samples)
     report, control = [compare(p, _ROSTER, s) for p, s in zip(patches, batches)]
     rows = report["workers"]
     verified = (
@@ -243,19 +257,26 @@ def demo(remote=False, export=None):
         and rows[3]["reason"] == "module_not_loaded" and rows[4]["reason"] == "no_snapshot"
         and [r["status"] for r in control["workers"]]
         == ["ambiguous"] * 3 + ["unobserved"] * 2
+        and [r["status"] for r in rollout["workers"]]
+        == ["before", "mixed", "after", "unobserved", "unobserved"]
+        and any(item["reason"] == "module_scope_changed" for item in changes["review"])
     )
     if not verified and not remote:
         raise ValueError("voluntary lab verdict did not match the observed behavior")
     result = {
         "schema": "livediff.demo.v1", "mode": "remote" if remote else "voluntary",
         "verified": verified, "input_tokens": 2048, "responses": responses,
-        "report": report, "global_control": control,
+        "report": report, "global_control": control, "rollout": rollout,
     }
     if export is not None:
+        from .html_report import render_html
+
         directory = Path(export)
         directory.mkdir(mode=0o700)
         for name, data in (("expected", _ROSTER), ("patch", patches[0]),
                            ("snapshots", batches[0]), ("control-patch", patches[1]),
-                           ("control-snapshots", batches[1]), ("demo", result)):
+                           ("control-snapshots", batches[1]), ("demo", result),
+                           ("plan", changes), ("rollout-snapshots", rollout_samples)):
             (directory / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        (directory / "rollout.html").write_text(render_html(rollout) + "\n", encoding="utf-8")
     return result

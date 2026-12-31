@@ -117,11 +117,15 @@ def _select(scope: ast.Module, code: CodeType, qualname: str) -> CodeType:
     return code
 
 
-def _validate_source(repo, path):
+def _validate_path(path):
     if not isinstance(path, str) or not path.isprintable() or "\\" in path or any(
         part in ("", ".", "..") for part in path.split("/")
     ):
         raise ValueError("path must be relative to the repository root")
+
+
+def _validate_source(repo, path):
+    _validate_path(path)
     if not isinstance(repo, (str, os.PathLike)):
         raise ValueError("expected a repository path")
     if _git(repo, "rev-parse", "--show-prefix") != b"\n":

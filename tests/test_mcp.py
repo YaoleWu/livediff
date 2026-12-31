@@ -5,7 +5,7 @@ import json
 import sys
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from livediff.bindings import runtime
 from livediff.mcp import serve
@@ -31,6 +31,14 @@ META = {
 TARGET = {"before": "HEAD^", "after": "HEAD", "path": "app.py", "module": "app", "qualname": "f"}
 
 
+def invoke(name, variants):
+    messages = [
+        request(i, "tools/call", _meta=META, name=name, arguments=args)
+        for i, args in enumerate(variants)
+    ]
+    return [reply["result"] for reply in exchange(*messages)]
+
+
 class StdioTests(unittest.TestCase):
     def test_handshake_and_fixed_repo(self):
         with patch("livediff.mcp.prepare", return_value={"schema": "livediff.patch.v1"}) as prepare:
@@ -45,10 +53,44 @@ class StdioTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in replies], [1, 2, 3, 4])
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2025-06-18")
         tools = replies[1]["result"]["tools"]
-        self.assertEqual([t["name"] for t in tools], ["discover_changes", "prepare_patch", "check_workers"])
+        schemas = {t["name"]: t["inputSchema"] for t in tools}
+        self.assertEqual(list(schemas), [
+            "discover_changes", "prepare_patch", "check_workers", "plan_rollout", "check_rollout",
+        ])
+        self.assertEqual(schemas["plan_rollout"]["required"], ["before", "after"])
+        self.assertEqual(schemas["plan_rollout"]["properties"]["source_root"]["default"], ".")
+        for name, key in (("check_workers", "patch"), ("check_rollout", "plan")):
+            self.assertEqual(schemas[name]["required"], [key, "expected", "snapshots"])
+            self.assertEqual(schemas[name]["properties"]["max_age_seconds"]["minimum"], 1)
         self.assertTrue(replies[2]["result"]["isError"])
         self.assertFalse(replies[3]["result"]["isError"])
         prepare.assert_called_once_with("fixed-repo", **TARGET)
+
+    def test_plan_defaults_and_repo_scope(self):
+        refs = {"before": "HEAD^", "after": "HEAD"}
+        variants = [refs, {**refs, "source_root": "src"}, {**refs, "repo": ".."},
+                    {**refs, "source_root": None}, {"before": "HEAD^"}]
+        with patch("livediff.mcp.plan", autospec=True, return_value={"targets": []}) as plan:
+            results = invoke("plan_rollout", variants)
+        self.assertEqual([r["isError"] for r in results], [False, False, True, True, True])
+        self.assertEqual(plan.call_args_list, [
+            call("fixed-repo", "HEAD^", "HEAD", "."), call("fixed-repo", "HEAD^", "HEAD", "src"),
+        ])
+
+    def test_max_age_is_optional_and_strict_for_both_checkers(self):
+        for name, key, backend in (
+            ("check_workers", "patch", "compare"),
+            ("check_rollout", "plan", "compare_rollout"),
+        ):
+            args = {key: {}, "expected": ["w1"], "snapshots": [{"worker": "w1"}]}
+            variants = [args] + [{**args, "max_age_seconds": n} for n in (60, 0, -1, 1.5, True, None)]
+            handler = patch("livediff.mcp." + backend, autospec=True, return_value={})
+            with self.subTest(name=name), handler as check:
+                results = invoke(name, variants)
+                self.assertEqual(check.call_args_list, [
+                    call(**args), call(**args, max_age_seconds=60),
+                ])
+                self.assertTrue(all(r["isError"] for r in results[2:]))
 
     def test_stateless_call_preserves_missing_worker(self):
         document = {

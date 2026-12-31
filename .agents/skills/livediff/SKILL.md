@@ -1,23 +1,34 @@
 ---
 name: livediff
-description: Check which CPython workers bind the before or after version of a specific Python function using local Git and supplied LiveDiff snapshots. Use for rollout drift and PR verification, including incomplete worker coverage.
+description: Identify CPython workers still binding old or mixed functions after a PR, using local Git, an independent roster and voluntary LiveDiff snapshots. Use for rollout drift and incomplete worker coverage.
 ---
 
 # LiveDiff
 
-Identify the user’s repository, two local commits, relative Python file, importable module name, and direct function or method qualified name. Inspect the actual diff. Use `discover_changes(before, after, path)` or `python3 -m livediff discover BEFORE AFTER --repo REPO --path FILE` when the user gives a file without a function name. Inspect skipped, added and removed definitions separately. A file with no changed bodies can still change runtime behavior. For a squash or merge, compare the landed commit against its relevant parent. List all affected functions and changes outside their code objects. Run once per target. Keep unresolved changes explicit.
+Verify the repository and the landed change. Compare the actual before and after revisions, using the appropriate parent of a merge or squash. Check that the worker interpreter and optimization level match candidate preparation.
 
-Use the operator's independent roster of worker instance IDs and a single trusted collection window. Check process generations and timestamps. Never infer expected workers from responders, relabel samples, or fabricate missing evidence. If the roster or current snapshots are unavailable, report what is missing. A demo only proves the fixture.
+## Choose the scope
 
-Prefer local MCP tools when configured for the right repository. Call `prepare_patch(before, after, path, module, qualname)` and then `check_workers(patch, expected, snapshots)`. Pass inline JSON from the approved inputs. The CLI equivalent from a LiveDiff checkout or installed environment is
+For a PR, use `plan_rollout(before, after, source_root)` followed by `check_rollout(plan, expected, snapshots, max_age_seconds)`. The import root is relative to the repository. Verify the module names against the deployment. Review added, removed, unsupported, non-Python and scope-level changes. Never drop review items to pass a gate.
+
+Use MCP only when configured for the correct local repository. Pass the approved JSON inline. For larger inputs or without MCP, use the equivalent CLI from a LiveDiff checkout or installed environment. Use a fresh output path and stop on failed preparation.
 
 ```sh
-python3 -m livediff prepare "$before" "$after" --repo "$repo" --path "$path" \
-  --target "$module:$qualname" > "$new_patch_file"
-python3 -m livediff check --patch "$new_patch_file" --expected "$roster_file" \
-  --snapshots "$samples_file" --json
+python3 -m livediff plan "$before" "$after" --repo "$repo" --source-root "$root" > "$new_plan_file"
+python3 -m livediff check --plan "$new_plan_file" --expected "$roster_file" \
+  --snapshots "$samples_file" --max-age-seconds "$max_age" --json
 ```
 
-Use a fresh output path. Stop on failed preparation. Do not import candidates, attach to processes, retry denied access, change debug settings, restart workers or reload modules. An authorized in-process diagnostics owner can provide voluntary snapshots separately.
+For a single file, `discover_changes(before, after, path)` lists changed bodies. For a specific binding, use `prepare_patch(before, after, path, module, qualname)` and `check_workers(patch, expected, snapshots)`. Restrict conclusions to the checked scope.
 
-Lead with workers uniquely matching `before`, then `after`, then the unresolved IDs and reasons. Include observed and uniquely classified counts over the full roster, unexpected IDs, mixed status, target and sample time range. Treat `ambiguous` as matching both candidates and `other` as matching neither. Even `all_after` is scoped to this binding and the supplied evidence. It cannot prove an entire revision, retained aliases, request execution or correctness.
+## Preserve evidence
+
+Use the independent roster of instance IDs, including nonresponders. Keep one generation and one trusted capture window per worker. For current-state questions, verify freshness against a justified window and check clock alignment. For historical replay, omit the optional age limit and label the observation time. Never infer the roster from responders, reuse stale evidence as current, relabel samples or invent observations.
+
+If snapshots are missing, return the available plan and the missing scope. An authorized diagnostics owner can provide voluntary samples. Do not import candidates, attach to processes, retry denied access, change debug settings, restart workers or reload modules. A demo only proves its fixture.
+
+## Answer the operator
+
+Lead with `summary.workers_with_before`, including mixed workers. For each, list the old functions. Name unresolved workers, their reasons and any unexpected IDs. A worker can be in both lists. Separate the worker count from observed and uniquely classified bindings over all expected checks. Include capture time, scope and review items.
+
+`ambiguous` matches both candidates. `other` matches neither. `all_bindings_after` can be true while `all_after` is false because changes still require review. A full match covers the supplied bindings at capture time. It cannot establish an entire revision, retained aliases, request execution or correctness.

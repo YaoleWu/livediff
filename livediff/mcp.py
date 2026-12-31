@@ -6,7 +6,9 @@ import sys
 from . import __version__
 from .candidates import prepare
 from .discovery import discover
+from .plan import plan
 from .report import compare
+from .rollout import compare_rollout
 
 _CURRENT = "2026-07-28"
 _HANDSHAKE = ("2025-11-25", "2025-06-18")
@@ -15,17 +17,31 @@ _INFO = {"name": "livediff", "version": __version__}
 _CAPABILITIES = {"tools": {}}
 _PREFIX = "io.modelcontextprotocol/"
 _STRING = {"type": "string", "minLength": 1}
+_SAMPLES = {
+    "expected": {"type": "array", "items": _STRING, "minItems": 1, "uniqueItems": True},
+    "snapshots": {
+        "type": "array", "items": {"type": "object"},
+        "description": "Flat list of inline livediff.snapshot.v1 records. Never invent samples.",
+    },
+}
+_FRESHNESS = {
+    "max_age_seconds": {
+        "type": "integer", "minimum": 1,
+        "description": "Count older snapshots as unobserved. Omit to compare historical evidence.",
+    },
+}
+_DEFAULT_ROOT = "."
 
 
-def _tool(name: str, description: str, properties: dict) -> dict:
+def _tool(name: str, description: str, required: dict, optional: dict | None = None) -> dict:
     return {
         "name": name,
         "description": description,
         "annotations": {"readOnlyHint": True, "openWorldHint": False},
         "inputSchema": {
             "type": "object",
-            "properties": properties,
-            "required": list(properties),
+            "properties": required | (optional or {}),
+            "required": list(required),
             "additionalProperties": False,
         },
     }
@@ -47,28 +63,54 @@ _TOOLS = [
     _tool(
         "check_workers",
         "Compare a prepare_patch result with inline LiveDiff snapshots. Include all "
-        "expected worker IDs, even missing ones. Never invent samples. No live attach.",
-        {
-            "patch": {"type": "object"},
-            "expected": {"type": "array", "items": _STRING, "minItems": 1, "uniqueItems": True},
-            "snapshots": {"type": "array", "items": {"type": "object"}},
-        },
+        "expected worker IDs, even missing ones. No live attach.",
+        {"patch": {"type": "object"}, **_SAMPLES},
+        optional=_FRESHNESS,
+    ),
+    _tool(
+        "plan_rollout",
+        "Prepare changed Python function bodies across two local Git revisions. "
+        "Set source_root to a repo-relative import root such as src. Review skipped changes.",
+        {"before": _STRING, "after": _STRING},
+        optional={"source_root": {**_STRING, "default": _DEFAULT_ROOT}},
+    ),
+    _tool(
+        "check_rollout",
+        "Compare a plan_rollout result with snapshots for every target and expected "
+        "worker ID. Include missing workers in expected. No live attach.",
+        {"plan": {"type": "object"}, **_SAMPLES},
+        optional=_FRESHNESS,
     ),
 ]
 
 
 def _call(repo: str, tool: dict, args: dict) -> dict:
     """Keep tool failures visible to clients that only render MCP content."""
-    required = tool["inputSchema"]["required"]
+    schema = tool["inputSchema"]
     try:
-        if args.keys() != set(required):
-            raise ValueError("Expected exactly these arguments: " + ", ".join(required))
-        if tool["name"] == "discover_changes":
-            data = discover(repo, **args)
-        elif tool["name"] == "prepare_patch":
-            data = prepare(repo, **args)
-        else:
-            data = compare(**args)
+        missing = set(schema["required"]) - args.keys()
+        if missing:
+            raise ValueError("Missing arguments: " + ", ".join(sorted(missing)))
+        if args.keys() - schema["properties"].keys():
+            raise ValueError("Allowed arguments: " + ", ".join(schema["properties"]))
+        if "max_age_seconds" in args:
+            age = args["max_age_seconds"]
+            if type(age) is not int or age < 1:
+                raise ValueError("max_age_seconds must be a positive integer")
+        match tool["name"]:
+            case "discover_changes":
+                data = discover(repo, **args)
+            case "prepare_patch":
+                data = prepare(repo, **args)
+            case "check_workers":
+                data = compare(**args)
+            case "plan_rollout":
+                root = args.get("source_root", _DEFAULT_ROOT)
+                if not isinstance(root, str) or not root:
+                    raise ValueError("source_root must be a non-empty string")
+                data = plan(repo, args["before"], args["after"], root)
+            case "check_rollout":
+                data = compare_rollout(**args)
     except ValueError as exc:
         return {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
     return {

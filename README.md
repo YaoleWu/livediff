@@ -1,107 +1,98 @@
 # LiveDiff
 
-**Which Python workers still have the old code in memory?** LiveDiff compares function snapshots with two Git commits and names the workers you couldn't verify.
+**Which Python workers still have the old code in memory?** Give LiveDiff two Git revisions, a worker roster and runtime snapshots. It finds the changed functions and shows which workers still bind old code, including workers that loaded only half the fix.
 
-[中文说明](README.zh-CN.md) · [Real patch example](docs/sglang.md) · [Evidence and limits](docs/evidence.md) · [Codex skill](.agents/skills/livediff/SKILL.md)
+[中文说明](README.zh-CN.md) · [Real SGLang patch](docs/sglang.md) · [Evidence and limits](docs/evidence.md) · [Codex skill](.agents/skills/livediff/SKILL.md)
 
-Requires CPython 3.11+ and Git 2.28+. After cloning, the demo runs offline with no dependencies or API keys.
-
-```sh
-git clone https://github.com/YaoleWu/livediff.git
-cd livediff
-python3 -m livediff demo
-```
-
-![A real five-worker run. All three observed workers see the same disk hash. One still matches before, two match after, and two remain unknown.](docs/demo.svg)
-
-**Scope of v0.1** · The demo uses five disposable processes and voluntary snapshots. For existing workers, bring snapshots from an approved in-process diagnostic path. The optional no-hook [CPython debugger lab](#can-i-check-without-a-restart) only targets its own children. LiveDiff has no arbitrary PID or script input.
-
-## Why the same file gives different results
-
-A worker imports a policy with a 1,024-token threshold. The demo overwrites the same file with a 4,096-token threshold, starts four more workers, then sends 2,048 tokens to three of them. All three read identical bytes from disk. The oldest still returns `True`. The new ones return `False`.
-
-LiveDiff compiles both Git blobs without importing them. It compares the function currently bound in each worker with both candidates, including the nested function that holds the threshold. Worker 4 never imported the module. Worker 5 withholds its snapshot. **The denominator stays five.**
-
-There's a second check. Move the threshold into a global and the answers still differ, but both function bodies match. LiveDiff reports `ambiguous` for all three. The response values are an independent control and never enter the classifier.
-
-## Replay the evidence
-
-Export to a fresh directory, let all workers exit, then rerun the comparison entirely offline.
+From this checkout, try the offline lab with CPython 3.11+ and Git 2.28+. No install, API key or account.
 
 ```sh
 python3 -m livediff demo --export run
-python3 -m livediff check --patch run/patch.json \
-  --expected run/expected.json --snapshots run/snapshots.json --json
 ```
 
-Use `run/control-patch.json` and `run/control-snapshots.json` to replay the global-only change. Add `--require-after` to exit 1 unless every expected binding uniquely matches the after version and there are no extra IDs. Invalid input exits 2.
+Open **`run/rollout.html`** and expand worker-2. It uses the new cache policy but still bills 1,024 tokens under the old rule. Use a fresh directory for each export or omit `--export run` for terminal output only.
 
-## Check your own patch
+![Five real workers. One is old, one mixes old and new functions, one matches both new functions and two remain unobserved.](docs/rollout.png)
 
-Find the changed functions in one Python file, without importing the module.
+**Access boundary** · The default lab uses voluntary snapshots from disposable processes. For existing workers, bring snapshots from an approved in-process diagnostic path. The optional [no-hook lab](#can-i-check-without-a-restart) only targets its own children. LiveDiff accepts no external PID or diagnostic script.
+
+## What happened to worker-2?
+
+Two workers start, then two Python files are overwritten in place. Three more workers start. After the update, the first three process the same 2,048-token input. They all see **the same cache policy file on disk**.
+
+| Worker | Cache policy | Billing rule | Reuse? | Billable tokens |
+| --- | --- | --- | --- | ---: |
+| worker-1 | Before | Before | True | 1,024 |
+| worker-2 | After | Before | False | 1,024 |
+| worker-3 | After | After | False | 0 |
+
+Worker-2 imported billing early and the cache policy lazily. Checking only the policy would miss its old billing rule. Worker-4 never imports either module. Worker-5 withholds its snapshots. The denominator remains five workers × two bindings.
+
+LiveDiff compiles both Git versions without importing them. It fingerprints the functions currently bound in each worker, including typed constants and nested code. Application responses independently verify the demo. They never enter the classifier.
+
+A control function reads the threshold from a global variable. The same three workers return different answers, yet their function bodies match both candidates. The single-function check says `ambiguous`. The full plan flags the module-level change for review.
+
+## Replay without any running processes
 
 ```sh
-python3 -m livediff discover HEAD^ HEAD --repo ../service --path src/service/cache.py
+python3 -m livediff check --plan run/plan.json --expected run/expected.json \
+  --snapshots run/rollout-snapshots.json --json
 ```
 
-Inspect the returned names and the skipped, added and removed definitions. A changed global or default argument can affect behavior even when the function body is unchanged. [Try it with a real SGLang fix](docs/sglang.md).
+The fastest fields to inspect are `summary.workers_with_before` and `summary.unresolved_workers`. The lists can overlap. Replace `--json` with `--html` to emit the self-contained report, or omit it for text.
 
-1. **Choose the landed change.** For each affected function, use the actual before and after revisions. Specify the repository root, source path, import name and direct qualified name. Run with the worker's CPython version and optimization level.
+## Check your own PR
 
-   ```sh
-   python3 -m livediff prepare HEAD^ HEAD --repo ../service \
-     --path src/service/cache.py --target service.cache:Cache.can_reuse > patch.json
-   ```
+**1. Compile the landed change.** Use the actual two local revisions and the workers' CPython version and optimization level. Set the import root explicitly. For example, `--source-root src` maps `src/service/cache.py` to `service.cache`.
 
-2. **Bring a roster and samples.** Use immutable instance IDs from an independent inventory. Save all expected IDs as a JSON array in `expected.json`. From an already authorized diagnostics context **inside each worker**, capture a record for the same target.
+```sh
+python3 -m livediff plan HEAD^ HEAD --repo ../service --source-root src > plan.json
+```
 
-   ```python
-   from livediff import snapshot
+Check the inferred module names against the service. The plan retains unsupported changes under `review`, including additions, deletions, globals and files outside the import root. [See a real SGLang example](docs/sglang.md).
 
-   record = snapshot("pod-7/worker-2/start-84", "service.cache", "Cache.can_reuse")
-   ```
+**2. Bring a roster and snapshots.** Save independently known, generation-specific worker IDs as a JSON array in `expected.json`. In each worker's approved diagnostic context, supply the trusted plan as a decoded dictionary.
 
-   Collect the returned dictionaries as a JSON array in `snapshots.json`. Keep one sampling window and one record per instance. If a worker cannot respond, leave its ID on the roster. A fresh shell can only inspect itself.
+```python
+from livediff import snapshot_plan
 
-3. **Compare.** This step needs only the three JSON files.
+records = snapshot_plan("pod-7/worker-2/start-84", plan)
+```
 
-   ```sh
-   python3 -m livediff check --patch patch.json --expected expected.json \
-     --snapshots snapshots.json --require-after
-   ```
+Concatenate the returned lists into one flat JSON array in `samples.json`. Keep missing workers on the roster. Running this in a new shell can only inspect that shell's interpreter. Collection reads current bindings in sequence and does not import the target modules.
 
-| Result | Evidence for this binding |
-| --- | --- |
-| `before` / `after` | Matches exactly one of the two candidates |
-| `ambiguous` | Both candidates compile to the same fingerprint |
-| `other` | Observed a different implementation |
-| `unobserved` | Missing or incompatible evidence, with a reason per worker |
+**3. Compare.** For a current rollout, choose a suitable freshness window. This example rejects timestamps older than 60 seconds or in the future.
 
-The result covers the named binding at capture time. Retained aliases, live frames, default arguments, global values, native code and other functions can still differ. It cannot certify an entire commit or prove a request used the fix. [Read the contract](docs/evidence.md).
+```sh
+python3 -m livediff check --plan plan.json --expected expected.json \
+  --snapshots samples.json --max-age-seconds 60 --require-after
+```
+
+`--require-after` exits 1 unless every planned binding on every expected worker uniquely matches after, there are no extra workers and no review items remain. Empty plans cannot pass. Invalid input exits 2. Omit the age limit to replay historical evidence.
+
+Even a full match is scoped to these bindings at capture time. Global state, dependencies, old aliases, native code and in-flight calls can differ. A match cannot establish that a request used the fix. [Evidence contract and single-function commands](docs/evidence.md)
 
 ## Can I check without a restart?
 
-If your running process already offers authorized Python diagnostics, you can use those to collect voluntary snapshots. Without that access, this release offers a **lab only** on CPython 3.14+.
+An existing authorized diagnostics channel can collect voluntary snapshots from running workers. Without a preinstalled hook, this release provides a **lab only** on CPython 3.14+.
 
 ```sh
 python3 -m livediff demo --remote
 ```
 
-This explicitly requests [CPython remote debugging](https://docs.python.org/3.14/library/sys.html#sys.remote_exec) on the demo's own newly created children. They start without a LiveDiff hook. A fixed collector runs in the target interpreter and has overhead. A submitted request is insufficient evidence. Permission denial stops further attempts, missing results stay unknown, and a failed lab exits 1 without switching modes.
+This explicitly requests [CPython remote debugging](https://docs.python.org/3.14/library/sys.html#sys.remote_exec) on newly created lab children. They start before any observer files exist. A fixed collector runs inside the child interpreter and has overhead. Denial stops further attempts. An unverified experiment exits 1 with no fallback.
 
-**Verified on Linux with [CPython 3.14.11](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941895007) and [3.15.3](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941894761).** Both jobs found the old binding after the file changed, without restarting the workers or preloading a collector. On the tested Mac, the OS denied access and the lab reported zero observations. [See the evidence and limits](docs/validation.md)
+The earlier single-target lab passed on Linux with [CPython 3.14](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941895007) and [3.15](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941894761). The tested Mac denied cross-process access. [Version-specific results](docs/validation.md)
 
 ## Ask an agent
 
-> Which workers still run the pre-fix cache code? List the missing workers too.
-
-Run the local Model Context Protocol server from this checkout, with a fixed repository root.
+> Which workers still use any pre-fix function? Which workers couldn't you verify?
 
 ```sh
 python3 -m livediff mcp --repo ../service
 ```
 
-The stdio server exposes `discover_changes`, `prepare_patch` and `check_workers`. All three return JSON. It accepts snapshots inline and cannot attach to any worker. The [repo-local Codex skill](.agents/skills/livediff/SKILL.md) also works with just the CLI. [Client setup and inputs](docs/evidence.md#agents)
+The local stdio server exposes `plan_rollout` and `check_rollout` for a complete change, plus `discover_changes`, `prepare_patch` and `check_workers` for narrower checks. It accepts snapshots inline and has no process control. The [Codex skill](.agents/skills/livediff/SKILL.md) also works with the CLI alone. [Client setup](docs/evidence.md#agents)
 
 ## Develop
 
@@ -109,6 +100,6 @@ The stdio server exposes `discover_changes`, `prepare_patch` and `check_workers`
 python3 -m unittest discover -s tests -v
 ```
 
-Install from a trusted checkout with `python3 -m pip install .` in a virtual environment for the `livediff` console command. Building uses setuptools. Running uses the standard library and local Git for candidate preparation.
+Install from a trusted checkout with `python3 -m pip install .` in a virtual environment for the `livediff` console command. Building uses setuptools. Runtime code uses the standard library and local Git for candidate preparation.
 
 [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)

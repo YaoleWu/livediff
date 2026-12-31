@@ -1,82 +1,77 @@
 # LiveDiff
 
-**这条 PR 修好了，哪些 Python worker 还在用旧函数？** LiveDiff 从本地 Git 编译修复前后的函数，将它们和每个 worker 在采样时绑定的函数逐一比对，同时列出无法判断的实例和原因。
+**这条 PR 修好了，哪些 Python worker 还在用旧代码？** LiveDiff 从两个 Git 版本找出变更的函数，逐一比对每个 worker 在采样时绑定的实现。即使同一进程里一半是新版、一半是旧版，也能分别列出。
 
 [English](README.md) · [SGLang 真实补丁](docs/sglang.md) · [证据边界](docs/evidence.md) · [验证记录](docs/validation.md)
 
-需要 CPython 3.11+ 和 Git 2.28+。克隆后即可离线运行，无需安装依赖或登录账号。
-
-```sh
-git clone https://github.com/YaoleWu/livediff.git
-cd livediff
-python3 -m livediff demo
-```
-
-![5 个真实 worker，其中 1 个匹配旧版、2 个匹配新版、2 个无法判断](docs/demo.svg)
-
-## 为什么看磁盘会误判
-
-演示先启动一个 worker，让它导入阈值为 1,024 个 token 的函数。随后把同一路径上的文件覆盖成阈值为 4,096 的版本，再启动另外四个 worker。三个实际处理请求的进程都读到了相同的磁盘文件。输入同样的 2,048 个 token，第一个仍返回 `True`，另两个返回 `False`。
-
-| Worker | 比对结果 | 依据 |
-| --- | --- | --- |
-| worker-1 | 旧版 | 当前绑定函数里的嵌套代码仅匹配修复前版本 |
-| worker-2、worker-3 | 新版 | 仅匹配修复后版本 |
-| worker-4 | 未观察到 | 还没有导入目标模块 |
-| worker-5 | 未观察到 | 没有提供快照 |
-
-**可比对 3/5，不能确认全量生效。** 另一个对照函数把阈值放在全局变量中。即使新旧 worker 的返回值不同，两个候选的函数体仍然相同，因此 3 个都返回 `ambiguous`。业务返回值只用于验证演示，不参与指纹比对。
-
-## 导出后离线复查
+在项目根目录，用 CPython 3.11+ 和 Git 2.28+ 运行。无需安装依赖、注册或联网。
 
 ```sh
 python3 -m livediff demo --export run
-python3 -m livediff check --patch run/patch.json \
-  --expected run/expected.json --snapshots run/snapshots.json --json
 ```
 
-导出目录必须是新目录。复查全局变量对照时，将两个文件名换为 `control-patch.json` 和 `control-snapshots.json`。加上 `--require-after` 后，只要未能确认所有预期 worker 都只匹配新版，或出现名单之外的实例，命令就会返回 1。输入无效返回 2。
+打开 **`run/rollout.html`**，展开 worker-2 查看两个函数的版本、采样时间和指纹。每次导出请使用新目录。只想看终端结果时，去掉 `--export run`。
 
-## 核对自己的补丁
+![五个真实 worker 中，一个全旧，一个新旧混用，一个全新，两个缺少证据](docs/rollout.png)
 
-只知道文件名时，可以先找出两个版本之间函数体发生变化的方法。它会读取 Git 中的源码，不导入业务模块。
+## 为什么只查一个函数会漏掉问题
+
+演示先启动两个 worker，随后原地覆盖缓存策略和计费规则两个文件，再启动三个 worker。覆盖后，前三个 worker 处理同样的 2,048 个 token。它们看到的缓存策略文件内容完全相同。
+
+| Worker | 缓存策略 | 计费规则 | 是否复用 | 计费 token |
+| --- | --- | --- | --- | ---: |
+| worker-1 | 旧 | 旧 | 是 | 1,024 |
+| worker-2 | 新 | 旧 | 否 | 1,024 |
+| worker-3 | 新 | 新 | 否 | 0 |
+
+worker-2 先导入了旧计费模块，直到处理请求才导入新的缓存模块。只查缓存策略，它就会被当成已经更新。worker-4 没有导入目标模块，worker-5 没提供快照。**5 个 worker、2 个函数，10 项检查里能确认 6 项，不能确认全量生效。**
+
+工具从本地 Git 读取两个版本，编译但不执行候选模块，再比对内存中当前绑定的函数，包括常量类型和嵌套代码。业务返回值只用于验证演示，不参与判定。对照函数只改了全局阈值，虽然行为不同，但函数体相同。单函数检查返回 `ambiguous`，整条补丁的报告会列出需要另行核对的模块级变更。
+
+## 在所有测试进程退出后复查
 
 ```sh
-python3 -m livediff discover HEAD^ HEAD --repo ../service --path src/service/cache.py
+python3 -m livediff check --plan run/plan.json --expected run/expected.json \
+  --snapshots run/rollout-snapshots.json --json
 ```
 
-输出会单列跳过、新增和删除的定义。全局值和默认参数变化可能不会改变函数体的指纹。[用真实的 SGLang 补丁试一下](docs/sglang.md)。
+`summary.workers_with_before` 列出仍有旧函数的 worker，`summary.unresolved_workers` 列出仍有检查项不能判断的 worker。两份名单可以重叠。将 `--json` 换为 `--html` 可输出独立网页，省略则输出终端表格。
 
-先确认实际合入提交和对应的父提交。每次核对一个函数，使用与 worker 相同的 CPython 完整版本和优化级别。以下路径与函数名需换成目标项目的实际值。
+## 核对自己的 PR
+
+**1. 准备候选。** 选择实际合入提交和对应的父提交，使用与 worker 相同的 CPython 完整版本和优化级别。以下示例将 `src/service/cache.py` 映射为 `service.cache`。
 
 ```sh
-python3 -m livediff prepare HEAD^ HEAD --repo ../service \
-  --path src/service/cache.py --target service.cache:Cache.can_reuse > patch.json
+python3 -m livediff plan HEAD^ HEAD --repo ../service --source-root src > plan.json
 ```
 
-准备独立的 worker 名单 `expected.json`，内容是包含实例代次的 ID 数组。通过已获授权的进程内诊断入口，在每个 worker 内自愿采集快照。
+核对模块名与实际部署是否一致。新增、删除、全局值、函数默认参数及导入目录之外的变更都可能进入 `review`，需要单独判断。
+
+**2. 提供独立名单和自愿快照。** 把含进程代次的实例 ID 组成 JSON 数组，存入 `expected.json`。通过已有且获授权的进程内诊断入口，将上一步的 JSON 解析为字典 `plan`，在各 worker 内采集。
 
 ```python
-from livediff import snapshot
+from livediff import snapshot_plan
 
-record = snapshot("pod-7/worker-2/start-84", "service.cache", "Cache.can_reuse")
+records = snapshot_plan("pod-7/worker-2/start-84", plan)
 ```
 
-把同一时间窗口内返回的记录组成 JSON 数组，保存为 `snapshots.json`。没有回应的 worker 仍须列在名单里。单独启动一个 Python 解释器只能看到它自身。
+将各 worker 返回的列表拼成一个扁平 JSON 数组，存入 `samples.json`。未回应的 worker 仍留在名单里。新开的 Python 解释器只能看到它自身。
+
+**3. 检查。** 以下示例设定了 60 秒时效限制，过期快照和时间戳在未来的快照均无法通过。复查历史记录时可省略这一限制。
 
 ```sh
-python3 -m livediff check --patch patch.json --expected expected.json \
-  --snapshots snapshots.json --require-after
+python3 -m livediff check --plan plan.json --expected expected.json \
+  --snapshots samples.json --max-age-seconds 60 --require-after
 ```
 
-`before` 和 `after` 分别表示仅匹配旧版和新版，`other` 表示两个都不匹配，`ambiguous` 表示两者都匹配，`unobserved` 表示证据缺失或无法比较。工具只检查采样时的当前绑定。旧引用、执行中的栈帧、默认参数、闭包值、全局状态和原生算子都可能影响结果。它不能据此证明整条 PR 已生效，或某次请求确实走过修复分支。
+启用 `--require-after` 后，只要有旧版、混用、缺证、名单不一致、待复核变更或没有可比函数，命令就返回 1。输入无效返回 2。即使所有目标函数都匹配新版，也不能证明旧引用、执行中的栈帧、默认参数、闭包值或原生算子已经变化，更不能证明具体请求走过修复分支。
 
-## 不改业务代码、不重启能做到吗
+## 不改代码、不重启能做到吗
 
-已有授权诊断入口时，可以在运行中的 worker 采集快照。没有预埋入口时，首版仅提供独立实验。CPython 3.14 及以上可运行 `python3 -m livediff demo --remote`，通过官方调试接口请求自建子进程执行固定采集逻辑。模式有开销，不能指定外部 PID 或任意脚本。
+已有获授权的进程内诊断入口时，可在运行中的 worker 获取快照。没有预埋入口时，目前只提供独立实验。CPython 3.14+ 可运行 `python3 -m livediff demo --remote`，通过官方调试接口请求自建子进程执行固定采集逻辑。它会产生开销，不能指定外部 PID 或任意脚本。
 
-**Linux 的 [CPython 3.14.11](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941895007) 和 [3.15.3](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941894761) 已通过该实验。** 五个测试进程启动后才提供采集逻辑，未重启进程。两次都找到 1 个旧版、2 个新版，另有 2 个无法确认。macOS 测试机拒绝了第一次跨进程请求，工具停止尝试并报告 0/5。默认演示由 worker 自愿交回快照。
+旧版单目标实验在 Linux 的 [CPython 3.14](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941895007) 和 [3.15](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941894761) 上通过。macOS 测试机拒绝了第一次跨进程请求，工具停止尝试并报告 0/5。默认演示由 worker 自愿提供快照。工具不扫描进程，不重启服务，不做热更新。
 
 ## 给 Agent 使用
 
-在仓库根目录运行 `python3 -m livediff mcp --repo ../service`，通过标准输入输出提供 `discover_changes`、`prepare_patch` 和 `check_workers`。也可以使用[项目内的 Codex Skill](.agents/skills/livediff/SKILL.md) 配合 CLI。两种方式都需要可信的实例名单和快照。
+运行 `python3 -m livediff mcp --repo ../service`。本地 MCP 服务提供整条补丁的 `plan_rollout`、`check_rollout`，也保留单文件和单函数的 `discover_changes`、`prepare_patch`、`check_workers`。可直接使用[项目内的 Codex Skill](.agents/skills/livediff/SKILL.md) 配合 CLI。

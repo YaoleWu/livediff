@@ -6,7 +6,18 @@
 
 Use a trusted SGLang checkout that already contains both commits and their blobs. Run this from LiveDiff. It reads the committed file at both revisions, leaves the worktree unchanged and does not import SGLang or load a model.
 
-First, let LiveDiff find the changed function in this file.
+For the whole patch, compare both trees and map the Python import root.
+
+```sh
+python3 -m livediff plan \
+  cc7e43ad2229f264988125dcc6f6ec409c9013d6 \
+  19b83b4b9d47a485dbd1077fbe89c7da0141eabd \
+  --repo ../sglang --source-root python
+```
+
+The 0.2.0 check used a local two-commit fixture containing both changed files, including the [new test](https://github.com/sgl-project/sglang/blob/19b83b4b9d47a485dbd1077fbe89c7da0141eabd/test/registered/unit/mem_cache/test_pure_swa_radix_cache.py) with blob ID `b9f108dd170ea8ae5fd03f2851afb1c3d09c810f`. All five interpreters found one target, `PureSWARadixCache.cache_finished_req`, and one `file_added` item for the test. This keeps a known body match separate from coverage of the rest of the change.
+
+For a single file, use discovery instead.
 
 ```sh
 python3 -m livediff discover \

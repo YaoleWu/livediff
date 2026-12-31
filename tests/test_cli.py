@@ -37,6 +37,16 @@ class EndToEndTests(unittest.TestCase):
                              "--snapshots", out / f"{prefix}snapshots.json",
                              "--require-after", "--json", code=1)
                 self.assertEqual(report, lab[key])
+            rollout = cli("check", "--plan", out / "plan.json", "--expected", out / "expected.json",
+                          "--snapshots", out / "rollout-snapshots.json", "--require-after", "--json", code=1)
+            self.assertEqual(rollout, lab["rollout"])
+            self.assertEqual([s["billable"] for s in answers], [1024, 1024, 0])
+            self.assertEqual([w["status"] for w in rollout["workers"]],
+                             ["before", "mixed", "after", "unobserved", "unobserved"])
+            self.assertEqual([c["status"] for c in rollout["workers"][1]["bindings"]],
+                             ["before", "after"])
+            self.assertEqual(rollout["summary"]["observed"], 6)
+            self.assertEqual(rollout["summary"]["checks"], 10)
             self.assertEqual(lab["report"]["summary"]["expected"], 5)
             self.assertTrue(lab["report"]["summary"]["mixed"])
             self.assertEqual(lab["global_control"]["summary"]["counts"]["ambiguous"], 3)

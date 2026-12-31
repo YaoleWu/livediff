@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "livediff"
-version = "0.1.0"
+version = "0.2.0"
 description = "Check which Python workers still bind an old function using local Git and runtime snapshots"
 readme = "README.md"
 requires-python = ">=3.11"

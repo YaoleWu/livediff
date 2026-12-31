@@ -1,6 +1,20 @@
 # Verification record
 
-2026-12-31 UTC · LiveDiff 0.1.0
+## LiveDiff 0.2.0 · local multi-target lab
+
+2026-12-31 UTC · macOS on Apple Silicon · Git 2.50.1
+
+The two-file lab kept five workers alive and compared two changed functions. The first worker had both old implementations. Worker-2 imported the billing rule before the overwrite and loaded the new policy later. Worker-3 loaded both new implementations. Worker-4 never imported either module. Worker-5 provided no samples. The three 2,048-token calls returned billable counts of 1,024, 1,024 and 0 respectively.
+
+[The captured HTML report](rollout.png) shows six of ten bindings observed. Three matched before and three after. Four remained unobserved. The module-level threshold change stayed in review. The control function matched both candidates on all three observed workers.
+
+Across CPython 3.11.15, 3.12.13, 3.13.15, 3.14.7 and 3.15.3, each interpreter passed the 47 focused tests and identified the same [SGLang target](sglang.md). The MCP stdio client checked the full plan, reproduced the CLI rollout report and rejected an expired batch. The standalone HTML exported by the demo was byte-identical to the replay. Offline browser checks at 320, 390 and 1,200 CSS pixels verified keyboard navigation, expanding details and page width.
+
+This version's multi-target test used voluntary observations and a disabled-debugger negative control. The Linux results below cover the earlier single-target version only.
+
+## LiveDiff 0.1.0 · previous single-target results
+
+2026-12-31 UTC
 
 ## Linux CI · post-start collection
 

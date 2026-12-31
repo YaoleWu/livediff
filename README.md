@@ -89,7 +89,7 @@ python3 -m livediff demo --remote
 
 This explicitly requests [CPython remote debugging](https://docs.python.org/3.14/library/sys.html#sys.remote_exec) on the demo's own newly created children. They start without a LiveDiff hook. A fixed collector runs in the target interpreter and has overhead. A submitted request is insufficient evidence. Permission denial stops further attempts, missing results stay unknown, and a failed lab exits 1 without switching modes.
 
-On the tested macOS host, the first cross-process request was denied. The no-hook path remains **unverified across processes** here. [Validation record](docs/validation.md)
+**Verified on Linux with [CPython 3.14.11](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941895007) and [3.15.3](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941894761).** Both jobs found the old binding after the file changed, without restarting the workers or preloading a collector. On the tested Mac, the OS denied access and the lab reported zero observations. [See the evidence and limits](docs/validation.md)
 
 ## Ask an agent
 

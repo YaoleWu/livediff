@@ -1,8 +1,21 @@
-# Local verification record
+# Verification record
 
-2026-12-31 UTC · macOS on Apple Silicon · Git 2.50.1 · LiveDiff 0.1.0
+2026-12-31 UTC · LiveDiff 0.1.0
 
-## Five real workers
+## Linux CI · post-start collection
+
+On [d88d621](https://github.com/YaoleWu/livediff/commit/d88d6218f98b08ca33be5484ece289ed1d05d0cf), both Ubuntu jobs ran `python -m livediff demo --remote`. Each started its own five children before the fixed collector was available. No worker was restarted. The command does not fall back to voluntary snapshots.
+
+| Job | Old body | New body | Unresolved |
+| --- | --- | --- | --- |
+| [CPython 3.14.11](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941895007) | worker-1 | worker-2, worker-3 | worker-4, worker-5 |
+| [CPython 3.15.3](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941894761) | worker-1 | worker-2, worker-3 | worker-4, worker-5 |
+
+Worker 4 had never imported the target module. Worker 5 was deliberately excluded from collection and stayed on the roster. The three observed bindings produced True, False and False for the same input. The global-only control matched both revisions. These results apply to the lab's own child processes and runner permissions. They establish neither general attach access to existing services nor a latency bound.
+
+## Local checks · macOS on Apple Silicon · Git 2.50.1
+
+### Five real workers
 
 The offline lab created two local Git commits, imported the first policy into a child process, overwrote the file in place, started four additional processes and collected observations before terminating them. All five were alive during the check. The three requests were issued after the overwrite.
 
@@ -39,4 +52,4 @@ The optional command `python3 -m livediff demo --remote` only addresses its own 
 
 On CPython 3.13.15 the same command reported `unsupported_interpreter` and also returned 1 with zero observations.
 
-In a separate isolated self-test, the same fixed collector scheduled through `sys.remote_exec` in the calling process returned the expected digests for both targets. That exercise checked callback execution only. **Cross-process collection without a preinstalled hook remains unverified on this host.** No privileges or OS settings were changed. No live service, GPU, Linux host or remote CI runner was tested.
+In a separate isolated self-test, the same fixed collector scheduled through `sys.remote_exec` in the calling process returned the expected digests for both targets. That exercise checked callback execution only. **Cross-process collection without a preinstalled hook remains unverified on this host.** No privileges or OS settings were changed. The local checks did not access a live service or GPU. Linux CI is documented separately above.

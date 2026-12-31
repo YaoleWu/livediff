@@ -75,7 +75,7 @@ python3 -m livediff check --patch patch.json --expected expected.json \
 
 已有授权诊断入口时，可以在运行中的 worker 采集快照。没有预埋入口时，首版仅提供独立实验。CPython 3.14 及以上可运行 `python3 -m livediff demo --remote`，通过官方调试接口请求自建子进程执行固定采集逻辑。模式有开销，不能指定外部 PID 或任意脚本。
 
-本次 macOS 实测中，系统拒绝了第一次跨进程请求，工具停止尝试并报告 0/5。**免预埋跨进程读取尚未在这台机器上跑通。** 默认演示由 worker 自愿交回快照。工具不扫描进程，不重启服务，不做热更新。
+**Linux 的 [CPython 3.14.11](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941895007) 和 [3.15.3](https://github.com/YaoleWu/livediff/actions/runs/52951463908/job/163941894761) 已通过该实验。** 五个测试进程启动后才提供采集逻辑，未重启进程。两次都找到 1 个旧版、2 个新版，另有 2 个无法确认。macOS 测试机拒绝了第一次跨进程请求，工具停止尝试并报告 0/5。默认演示由 worker 自愿交回快照。
 
 ## 给 Agent 使用
 
